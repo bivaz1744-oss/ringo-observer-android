@@ -23,7 +23,6 @@ import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
-import kotlin.math.max
 
 class ScreenTrackService : Service() {
     companion object {
@@ -155,9 +154,7 @@ class ScreenTrackService : Service() {
                 overlay?.setCalibrationCount(count)
                 overlay?.setTracking(snapshot)
             }
-            if (count == 3) {
-                mainHandler.post { makeOverlayPassThrough() }
-            }
+            if (count == 3) mainHandler.post { makeOverlayPassThrough() }
         }
     }
 
@@ -166,14 +163,13 @@ class ScreenTrackService : Service() {
         val params = overlayParams ?: return
         params.flags = params.flags or LayoutParams.FLAG_NOT_TOUCHABLE
         try { windowManager.updateViewLayout(view, params) } catch (_: Exception) { }
-        view.setMessage("Голубой контур — стаканчик с шариком")
+        view.setMessage("Голубой контур — предполагаемый стаканчик с шариком")
     }
 
     private fun processLatestImage(source: ImageReader) {
         val now = System.currentTimeMillis()
-        if (now - lastProcessedAt < 220) {
-            val skip = source.acquireLatestImage()
-            skip?.close()
+        if (now - lastProcessedAt < 120) {
+            source.acquireLatestImage()?.close()
             return
         }
         val image = source.acquireLatestImage() ?: return
@@ -191,12 +187,15 @@ class ScreenTrackService : Service() {
                 mainHandler.post {
                     overlay?.setTracking(positions)
                     val selected = positions.firstOrNull { it.carriesBall }
-                    if (selected?.lost == true) overlay?.setMessage("Положение неясно — трекер потерял стаканчик")
-                    else overlay?.setMessage("Голубой контур: предполагаемый стаканчик с шариком")
+                    if (selected?.lost == true) {
+                        overlay?.setMessage("НЕЯСНО: стаканчик перекрыт или потерян")
+                    } else {
+                        overlay?.setMessage("Голубой контур: предполагаемый стаканчик с шариком")
+                    }
                 }
             }
         } catch (_: Exception) {
-            // A single malformed frame should not stop the capture service.
+            // Ignore a malformed frame without stopping the foreground service.
         } finally {
             image.close()
         }
