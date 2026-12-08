@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.cuptracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 40
+        versionName = "4.0"
     }
 
     compileOptions {
