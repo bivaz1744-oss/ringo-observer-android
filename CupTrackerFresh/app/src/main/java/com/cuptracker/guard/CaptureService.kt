@@ -22,6 +22,9 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.Toast
 
 class CaptureService : Service() {
@@ -38,6 +41,10 @@ class CaptureService : Service() {
     private var windowManager: WindowManager? = null
     private var overlay: TrackingOverlay? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+    private var controlView: View? = null
+    private var controlParams: WindowManager.LayoutParams? = null
+    @Volatile private var selectionArmed = false
+    private val selectionTimeout = Runnable { if (selectionArmed) makeOverlayPassThrough() }
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var display: VirtualDisplay? = null
@@ -147,7 +154,7 @@ class CaptureService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             type,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -157,39 +164,102 @@ class CaptureService : Service() {
         }
         wm.addView(view, params)
         overlayParams = params
+
+        // A small independent control strip remains clickable while the full-screen
+        // drawing layer is non-touchable.
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setBackgroundColor(0xEE101522.toInt())
+        }
+        val choose = Button(this).apply {
+            text = "Выбрать стаканчик"
+            isAllCaps = false
+            setOnClickListener { armSelection() }
+        }
+        val stop = Button(this).apply {
+            text = "Стоп"
+            isAllCaps = false
+            setOnClickListener { stopSelf() }
+        }
+        controls.addView(choose)
+        controls.addView(stop)
+        val controlWindow = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(24)
+        }
+        wm.addView(controls, controlWindow)
+        controlView = controls
+        controlParams = controlWindow
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun armSelection() {
+        val view = overlay ?: return
+        val params = overlayParams ?: return
+        if (tracker != null) {
+            overlay?.setMessage("Стаканчик уже отмечен. Для нового выбора останови и запусти заново.")
+            return
+        }
+        selectionArmed = true
+        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        try {
+            windowManager?.updateViewLayout(view, params)
+            overlay?.setMessage("СЕЙЧАС нажми один раз на стаканчик с шариком")
+            mainHandler.removeCallbacks(selectionTimeout)
+            mainHandler.postDelayed(selectionTimeout, 7000L)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Не удалось включить выбор стаканчика", t)
+            makeOverlayPassThrough()
+        }
     }
 
     private fun selectCup(screenX: Float, screenY: Float) {
+        selectionArmed = false
+        mainHandler.removeCallbacks(selectionTimeout)
         val frame = latestFrame
         if (frame == null) {
-            overlay?.setMessage("Кадр загружается — нажми ещё раз через секунду")
+            overlay?.setMessage("Кадр загружается. Нажми «Выбрать стаканчик» ещё раз.")
+            makeOverlayPassThrough()
             return
         }
         synchronized(lock) {
-            if (tracker != null) return
-            val created = FeatureCupTracker.create(frame, screenX, screenY)
-            if (created == null) {
-                mainHandler.post { overlay?.setMessage("Не вижу чётких деталей стаканчика. Нажми ближе к нему.") }
-                return
-            }
-            tracker = created
-            val state = created.current()
-            mainHandler.post {
-                overlay?.setSelected(state)
-                overlay?.setMessage("Стаканчик отмечен. Слежение началось.")
-                makeOverlayPassThrough()
+            if (tracker == null) {
+                val created = FeatureCupTracker.create(frame, screenX, screenY)
+                if (created == null) {
+                    mainHandler.post {
+                        overlay?.setMessage("Не вижу деталей. Нажми «Выбрать стаканчик» и попробуй ещё раз.")
+                    }
+                } else {
+                    tracker = created
+                    val state = created.current()
+                    mainHandler.post {
+                        overlay?.setSelected(state)
+                        overlay?.setMessage("Стаканчик отмечен. Касания снова проходят в игру.")
+                    }
+                }
             }
         }
+        makeOverlayPassThrough()
     }
 
     private fun makeOverlayPassThrough() {
+        selectionArmed = false
+        mainHandler.removeCallbacks(selectionTimeout)
         val view = overlay ?: return
         val params = overlayParams ?: return
         params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         try {
             windowManager?.updateViewLayout(view, params)
         } catch (t: Throwable) {
-            Log.e(TAG, "Не удалось включить прозрачность слоя", t)
+            Log.e(TAG, "Не удалось включить пропуск касаний", t)
         }
     }
 
