@@ -45,7 +45,7 @@ jobs:
 
       - name: Verify APK package and version
         run: |
-          aapt dump badging CupTrackerAndroid/app/build/outputs/apk/debug/app-debug.apk | grep -E "package: name='com.example.cuptracker' versionCode='42' versionName='4.2'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging CupTrackerAndroid/app/build/outputs/apk/debug/app-debug.apk | grep -E "package: name='com.example.cuptracker' versionCode='42' versionName='4.2'"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
