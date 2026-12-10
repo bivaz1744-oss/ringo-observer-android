@@ -58,11 +58,12 @@ class MainActivity : Activity() {
             setTextColor(0xFFB9C6D8.toInt())
             setPadding(0, 0, 0, dp(18))
         }
-        statusView = TextView(this).apply {
+        val status = TextView(this).apply {
             textSize = 14f
             setTextColor(0xFF75E7FF.toInt())
             setPadding(0, 0, 0, dp(18))
         }
+        statusView = status
 
         val permission = makeButton("1. Разрешить отображение поверх приложений") {
             guarded("Открытие настроек разрешения") {
@@ -79,9 +80,10 @@ class MainActivity : Activity() {
             }
         }
 
-        startButton = makeButton("2. Запустить захват экрана") {
+        val start = makeButton("2. Запустить захват экрана") {
             guarded("Запрос системного разрешения захвата") { requestScreenCapture() }
         }
+        startButton = start
 
         val stop = makeButton("Остановить трекер") {
             guarded("Остановка трекера") {
@@ -105,9 +107,9 @@ class MainActivity : Activity() {
 
         root.addView(title)
         root.addView(subtitle)
-        root.addView(statusView)
+        root.addView(status)
         root.addView(permission, matchWrap())
-        root.addView(startButton, matchWrap())
+        root.addView(start, matchWrap())
         root.addView(stop, matchWrap())
         root.addView(instructions, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         setContentView(root)
