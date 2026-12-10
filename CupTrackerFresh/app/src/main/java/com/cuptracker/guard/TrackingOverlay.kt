@@ -42,9 +42,13 @@ class TrackingOverlay(context: Context, private val onSelect: (Float, Float) -> 
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (selected) return false
-        if (event.action == MotionEvent.ACTION_UP) {
-            onSelect(event.x, event.y)
-            return true
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> return true
+            MotionEvent.ACTION_UP -> {
+                onSelect(event.x, event.y)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> return true
         }
         return true
     }
