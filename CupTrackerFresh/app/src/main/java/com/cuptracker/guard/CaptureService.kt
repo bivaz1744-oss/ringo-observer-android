@@ -301,6 +301,12 @@ class CaptureService : Service() {
         reader = null
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
+        mainHandler.removeCallbacks(selectionTimeout)
+        selectionArmed = false
+        val controls = controlView
+        controlView = null
+        if (controls != null) try { windowManager?.removeView(controls) } catch (_: Exception) {}
+        controlParams = null
         val view = overlay
         overlay = null
         if (view != null) try { windowManager?.removeView(view) } catch (_: Exception) {}
