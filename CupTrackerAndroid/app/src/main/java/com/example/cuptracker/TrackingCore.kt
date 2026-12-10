@@ -1,28 +1,39 @@
 package com.example.cuptracker
 
-import android.graphics.Bitmap
+import android.media.Image
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/** Half-resolution luminance frame: faster to compare than full RGBA pixels. */
+/** Half-resolution luminance frame, read directly from ImageReader to reduce memory pressure. */
 class GrayFrame private constructor(val width: Int, val height: Int, val pixels: ByteArray) {
     companion object {
-        fun from(bitmap: Bitmap): GrayFrame {
-            val outW = max(1, bitmap.width / 2)
-            val outH = max(1, bitmap.height / 2)
-            val source = IntArray(bitmap.width * bitmap.height)
-            bitmap.getPixels(source, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        fun from(image: Image): GrayFrame {
+            require(image.planes.isNotEmpty()) { "Кадр не содержит цветовой плоскости" }
+            val plane = image.planes[0]
+            val buffer = plane.buffer.duplicate()
+            val base = buffer.position()
+            val limit = buffer.limit()
+            val outW = max(1, image.width / 2)
+            val outH = max(1, image.height / 2)
             val out = ByteArray(outW * outH)
+            val rowStride = plane.rowStride
+            val pixelStride = plane.pixelStride
+
+            require(rowStride > 0 && pixelStride >= 3) { "Неподдерживаемый формат кадра" }
+
             for (y in 0 until outH) {
-                val srcRow = y * 2 * bitmap.width
+                val sourceY = min(image.height - 1, y * 2)
                 val dstRow = y * outW
                 for (x in 0 until outW) {
-                    val c = source[srcRow + x * 2]
-                    val r = (c shr 16) and 255
-                    val g = (c shr 8) and 255
-                    val b = c and 255
-                    out[dstRow + x] = ((r * 3 + g * 6 + b) / 10).toByte()
+                    val sourceX = min(image.width - 1, x * 2)
+                    val offset = base + sourceY * rowStride + sourceX * pixelStride
+                    if (offset >= base && offset + 2 < limit) {
+                        val r = buffer.get(offset).toInt() and 255
+                        val g = buffer.get(offset + 1).toInt() and 255
+                        val b = buffer.get(offset + 2).toInt() and 255
+                        out[dstRow + x] = ((r * 3 + g * 6 + b) / 10).toByte()
+                    }
                 }
             }
             return GrayFrame(outW, outH, out)
@@ -86,13 +97,18 @@ class CupTracker private constructor(
 
     @Synchronized
     fun update(frame: GrayFrame) {
-        // Predict the next location from recent motion; widen the search after a missed frame.
+        // Expand the recovery search after a missed match while keeping normal frames fast.
         val predictedX = (x + velocityX).toInt()
         val predictedY = (y + velocityY).toInt()
         val radius = when {
-            lostFrames >= 3 -> 210
-            lostFrames > 0 -> 145
-            else -> 92
+            lostFrames >= 3 -> 240
+            lostFrames > 0 -> 170
+            else -> 104
+        }
+        val scanStep = when {
+            lostFrames >= 3 -> 6
+            lostFrames > 0 -> 5
+            else -> 4
         }
 
         var best = Match(predictedX, predictedY, Float.MAX_VALUE)
@@ -101,6 +117,7 @@ class CupTracker private constructor(
         fun consider(cx: Int, cy: Int) {
             if (cx < templateWidth / 2 + 1 || cy < templateHeight / 2 + 1 ||
                 cx >= frame.width - templateWidth / 2 - 1 || cy >= frame.height - templateHeight / 2 - 1) return
+
             var error = 0
             var count = 0
             var ty = 3
@@ -115,6 +132,7 @@ class CupTracker private constructor(
                 }
                 ty += 3
             }
+
             val score = error.toFloat() / max(1, count)
             if (score < best.score) {
                 if (abs(cx - best.x) > 9 || abs(cy - best.y) > 9) second = best
@@ -124,19 +142,19 @@ class CupTracker private constructor(
             }
         }
 
-        // Coarse-to-fine scan: fewer comparisons, but a larger recovery area.
         val left = max(templateWidth / 2 + 1, predictedX - radius)
         val right = min(frame.width - templateWidth / 2 - 2, predictedX + radius)
         val top = max(templateHeight / 2 + 1, predictedY - radius)
         val bottom = min(frame.height - templateHeight / 2 - 2, predictedY + radius)
+
         var cy = top
         while (cy <= bottom) {
             var cx = left
             while (cx <= right) {
                 consider(cx, cy)
-                cx += 4
+                cx += scanStep
             }
-            cy += 4
+            cy += scanStep
         }
 
         val refineLeft = max(left, best.x - 5)
@@ -156,6 +174,7 @@ class CupTracker private constructor(
         val ambiguous = second.score < Float.MAX_VALUE && (second.score - best.score) < 2.2f
         val acceptable = best.score <= 42f && !ambiguous
         confidence = (1f - best.score / 75f).coerceIn(0f, 1f)
+        if (ambiguous) confidence = min(confidence, 0.25f)
 
         if (acceptable) {
             val oldX = x
@@ -169,8 +188,8 @@ class CupTracker private constructor(
             lost = false
             lostFrames = 0
 
-            // Adapt slowly only when the match is strong; never learn from uncertain frames.
-            if (best.score < 20f) {
+            // Adapt only after a strong, unambiguous match; never learn from uncertain frames.
+            if (best.score < 18f) {
                 val current = crop(frame, x, y, templateWidth, templateHeight)
                 if (current != null) {
                     for (i in template.indices) {
@@ -183,7 +202,7 @@ class CupTracker private constructor(
         } else {
             lost = true
             lostFrames++
-            // Do not move the marker on an ambiguous match: showing uncertainty is safer than guessing.
+            // Keep the last confirmed position instead of jumping to an uncertain candidate.
             velocityX *= 0.5f
             velocityY *= 0.5f
         }

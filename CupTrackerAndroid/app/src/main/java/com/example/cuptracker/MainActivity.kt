@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
@@ -39,13 +40,13 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF101522.toInt())
         }
         val title = TextView(this).apply {
-            text = "CUP TRACKER"
+            text = "CUP TRACKER 4.1"
             textSize = 26f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(0, 0, 0, dp(8))
         }
         val subtitle = TextView(this).apply {
-            text = "Экспериментальный экранный трекер стаканчиков"
+            text = "Улучшенный экранный трекер стаканчиков"
             textSize = 15f
             setTextColor(0xFFB9C6D8.toInt())
             setPadding(0, 0, 0, dp(18))
@@ -64,8 +65,13 @@ class MainActivity : Activity() {
             if (!Settings.canDrawOverlays(this)) {
                 status.text = "Сначала разреши отображение поверх других приложений."
             } else {
-                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                startActivityForResult(manager.createScreenCaptureIntent(), projectionRequest)
+                try {
+                    val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    startActivityForResult(manager.createScreenCaptureIntent(), projectionRequest)
+                } catch (e: Exception) {
+                    Log.e("CupTracker", "Не удалось запросить захват экрана", e)
+                    status.text = "Не удалось открыть окно разрешения Android. Перезапусти приложение."
+                }
             }
         }
         val stop = makeButton("Остановить трекер") {
@@ -76,9 +82,9 @@ class MainActivity : Activity() {
             text = "Как пользоваться\n\n" +
                 "1) Открой игру в Chrome или другом приложении.\n" +
                 "2) Вернись сюда и запусти захват экрана. Подтверди системное окно Android.\n" +
-                "3) Переключись обратно в игру. Нажми на центры трёх стаканчиков: ПЕРВЫМ — на стаканчик, под которым шарик в начале, затем на два остальных.\n" +
-                "4) Приложение нарисует контуры и будет пытаться сопровождать их. После калибровки касания снова проходят в игру.\n\n" +
-                "Остановить можно кнопкой в уведомлении или здесь."
+                "3) Переключись обратно в игру. Нажми на центры трёх стаканчиков: первым — на стаканчик, под которым шарик в начале, затем на два остальных.\n" +
+                "4) После калибровки контуры будут сопровождать отмеченные стаканчики. При потере уверенности трекер покажет «НЕЯСНО», а не станет выдавать догадку за факт.\n\n" +
+                "Остановить можно кнопкой в уведомлении или здесь. Точность зависит от скорости перемещения, перекрытий и качества изображения."
             textSize = 14f
             setTextColor(0xFFD7DFEA.toInt())
             setPadding(0, dp(18), 0, 0)
@@ -113,19 +119,33 @@ class MainActivity : Activity() {
         }
     }
 
+    @Deprecated("Deprecated in Android API, retained for compatibility with the screen-capture consent flow")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == projectionRequest) {
-            if (resultCode == RESULT_OK && data != null) {
-                val service = Intent(this, ScreenTrackService::class.java).apply {
-                    action = ScreenTrackService.ACTION_START
-                    putExtra(ScreenTrackService.EXTRA_RESULT_CODE, resultCode)
-                    putExtra(ScreenTrackService.EXTRA_RESULT_DATA, data)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service) else startService(service)
-                status.text = "Захват включён. Переключись в игру и отметь стаканчики."
+        if (requestCode != projectionRequest) return
+        if (resultCode != RESULT_OK || data == null) {
+            status.text = "Разрешение на захват экрана не выдано."
+            return
+        }
+
+        try {
+            val service = Intent(this, ScreenTrackService::class.java).apply {
+                action = ScreenTrackService.ACTION_START
+                putExtra(ScreenTrackService.EXTRA_RESULT_CODE, resultCode)
+                putExtra(ScreenTrackService.EXTRA_RESULT_DATA, data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(service)
             } else {
-                status.text = "Разрешение на захват экрана не выдано."
+                startService(service)
+            }
+            status.text = "Запускаю захват. Переключись в игру после появления уведомления."
+        } catch (e: Exception) {
+            Log.e("CupTracker", "Не удалось запустить службу захвата", e)
+            status.text = if (e is SecurityException) {
+                "Android запретил запуск захвата. Проверь разрешения и повтори запуск."
+            } else {
+                "Не удалось запустить службу захвата (" + e.javaClass.simpleName + ")."
             }
         }
     }
