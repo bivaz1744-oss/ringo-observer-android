@@ -149,7 +149,12 @@ class CaptureService : Service() {
             type,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            // Android 12 blocks touches through fully opaque NOT_TOUCHABLE overlays.
+            // Keep the overlay below the obscuring-opacity threshold so game taps pass through.
+            alpha = 0.60f
+        }
         wm.addView(view, params)
         overlayParams = params
     }
