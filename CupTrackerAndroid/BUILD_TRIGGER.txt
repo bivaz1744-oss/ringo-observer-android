@@ -1,1 +1,1 @@
-Cup Tracker build workflow trigger.
+Cup Tracker 4.1 build trigger: hardened screen capture and lower-memory frame pipeline.
